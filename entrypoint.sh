@@ -1,49 +1,48 @@
 #!/bin/bash
+set -euo pipefail
 
-set -e
-
-pidfile=/var/spool/postfix/pid/master.pid
-
-# fake syslog
-socat UNIX-RECV:/dev/log,mode=666 STDOUT &
-
-# disable due to EAI support is not compiled in (Alpine)
-postconf -e smtputf8_enable=no
+postconf -e 'compatibility_level = 2' 'smtputf8_enable = no' 'maillog_file = /dev/stdout'
 
 postconf_args=()
-
-while [[ $# -gt 0 ]]; do
-    if [ "$1" = ":" ]; then
-        postconf "${postconf_args[@]}"
-        postconf_args=()
+for arg in "$@"; do
+    if [[ "$arg" == : ]]; then
+        if (( ${#postconf_args[@]} )); then
+            postconf "${postconf_args[@]}"
+            postconf_args=()
+        fi
     else
-        postconf_args+=("$1")
+        postconf_args+=("$arg")
     fi
-    shift
 done
-
-if [ ${#postconf_args[@]} -ne 0 ]; then
+if (( ${#postconf_args[@]} )); then
     postconf "${postconf_args[@]}"
 fi
 
-unset postconf_args
+if [[ "${POSTFIX_SOCKS:-0}" == 1 ]]; then
+    if [[ ! -s /etc/postfix-socks/proxychains.conf ]]; then
+        echo 'POSTFIX_SOCKS=1 requires /etc/postfix-socks/proxychains.conf' >&2
+        exit 1
+    fi
 
-trap "postfix stop" SIGINT
-trap "postfix stop" SIGTERM
-trap "postfix reload" SIGHUP
+    for service in smtp/unix relay/unix; do
+        command=$(postconf -Fh "$service/command")
+        chroot=$(postconf -Fh "$service/chroot")
+        if [[ "$chroot" != n && "$chroot" != - ]]; then
+            echo "POSTFIX_SOCKS=1 requires $service to run outside a chroot" >&2
+            exit 1
+        fi
+        case "$command" in
+            smtp|smtp\ *) postconf -F "$service/command=smtp-socks${command#smtp}" ;;
+            smtp-socks|smtp-socks\ *) ;;
+            *)
+                echo "POSTFIX_SOCKS=1 requires the smtp command for $service" >&2
+                exit 1
+                ;;
+        esac
+    done
+elif [[ "${POSTFIX_SOCKS:-0}" != 0 ]]; then
+    echo 'POSTFIX_SOCKS must be 0 or 1' >&2
+    exit 1
+fi
 
-# start postfix
-postfix start &> /dev/null
-
-# lets give postfix some time to start
-while [ -n $pidfile ]; do
-    sleep 1
-done
-
-pid=`cat $pidfile`
-
-# wait until postfix is dead (triggered by trap)
-while kill -0 "$pid"; do
-    sleep 5
-    ls -l /var/log
-done
+exec postfix start-fg

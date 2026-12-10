@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+
+config=/etc/postfix-socks/proxychains.conf
+test -r "$config"
+test -r /usr/lib/libproxychains4.so
+exec /usr/bin/proxychains4 -q -f "$config" /usr/libexec/postfix/smtp "$@"
