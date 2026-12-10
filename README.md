@@ -4,6 +4,11 @@ Configurable [Postfix](https://www.postfix.org/postconf.5.html) image based on A
 
 ## Usage
 
+GitHub Actions publishes `ghcr.io/smpio/postfix-docker` on pushes to `master`.
+Use the `latest` tag or `sha-<full-commit-sha>` to select a specific build.
+
+To build locally:
+
 ```sh
 docker build -t smpio/postfix .
 docker run -p 25:25 -v postfix-queue:/var/spool/postfix smpio/postfix \

@@ -1,0 +1,54 @@
+name: Postfix image
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build and verify the image
+        run: |
+          docker build --tag postfix:ci .
+          docker run --rm --entrypoint /usr/sbin/postconf postfix:ci -h mail_version
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: publish-postfix-image
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/smpio/postfix-docker
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build and verify the image
+        run: |
+          docker build \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --tag "${IMAGE}:sha-${GITHUB_SHA}" .
+          docker run --rm --entrypoint /usr/sbin/postconf "${IMAGE}:sha-${GITHUB_SHA}" -h mail_version
+      - name: Publish to GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "${GHCR_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+          docker push "${IMAGE}:sha-${GITHUB_SHA}"
+          docker tag "${IMAGE}:sha-${GITHUB_SHA}" "${IMAGE}:latest"
+          docker push "${IMAGE}:latest"
